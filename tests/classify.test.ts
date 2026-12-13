@@ -49,6 +49,8 @@ describe("classify", () => {
     assert.equal(classify("降价通知", "ghxi"), "低价优惠");
     assert.equal(classify("正版软件爆降", "iplaysoft"), "低价优惠");
     assert.equal(classify("x10hosting 永免虚拟主机", "linuxdo"), "免费白嫖");
+    assert.equal(classify("分享一个自动签到脚本", "linuxdo"), "免费白嫖");
+    assert.equal(classify("请问怎么写自动签到脚本？", "linuxdo"), "其他");
     assert.equal(classify("软件更新公告", "appinn"), "其他");
   });
 });
