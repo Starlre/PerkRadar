@@ -1,7 +1,7 @@
 import { CATEGORIES } from "../src/lib/types.js";
 import type { DealFilters } from "../src/lib/filter-deals.js";
-import type { Personal } from "../src/lib/personal-storage.js";
-import { activeDeals, formatTime, loadSnapshotBundle, loadViewerPersonal, nextBoundaryDelay, saveViewerPersonal, selectDeals, SnapshotLoadError, type ViewerSnapshot, type SnapshotStatus } from "./model.js";
+import { STORAGE_KEY, type Personal } from "../src/lib/personal-storage.js";
+import { activeDeals, formatTime, KEYWORDS_KEY, loadSnapshotBundle, loadViewerKeywords, loadViewerPersonal, matchedKeywords, mergeKeywords, nextBoundaryDelay, parseKeywordsInput, saveViewerKeywords, saveViewerPersonal, selectDeals, SnapshotLoadError, type ViewerSnapshot, type SnapshotStatus } from "./model.js";
 
 /** 组件只访问静态 HTML 声明的控件；DOM 引用不跨页面复用。 */
 function elements(root: HTMLElement) {
@@ -11,6 +11,9 @@ function elements(root: HTMLElement) {
     onlyNew: get<HTMLInputElement>("onlyNew"), onlyFavorites: get<HTMLInputElement>("onlyFav"), showAll: get<HTMLInputElement>("showAll"), reset: get<HTMLButtonElement>("reset"),
     retry: get<HTMLButtonElement>("retry"), meta: get("meta"), warning: get("warning"), storageWarning: get("storage-warning"),
     failureDetails: get<HTMLDetailsElement>("failure-details"), failureSummary: get("failure-summary"), failures: get("failures"), count: get("count"), list: get("list"),
+    watchForm: get<HTMLFormElement>("watch-form"), watchInput: get<HTMLInputElement>("watch-input"), watchChips: get("watch-chips"),
+    watchSummary: get("watch-summary"), watchHint: get("watch-hint"), onlyWatch: get<HTMLInputElement>("onlyWatch"),
+    watchToggleLabel: get("watch-toggle-label"), watchClear: get<HTMLButtonElement>("watch-clear"),
   };
 }
 
@@ -27,8 +30,11 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
   const ui = elements(root);
   const listeners = new AbortController();
   const initial = loadViewerPersonal(() => window.localStorage);
+  const initialKeywords = loadViewerKeywords(() => window.localStorage);
   let personal: Personal = initial.personal;
-  let storageWarning = initial.warning;
+  let keywords: string[] = initialKeywords.keywords;
+  let activeKeyword: string | null = null;
+  let storageWarning = initial.warning ?? initialKeywords.warning;
   let snapshot: ViewerSnapshot | null = null;
   let previous: ViewerSnapshot | null = null;
   let status: SnapshotStatus | null = null;
@@ -43,8 +49,67 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
 
   /** 筛选状态仅作用于当前页，来源值沿用正式看板的 sourceId。 */
   function filters(): DealFilters {
-    const includeOther = ui.showAll.checked || ui.category.value !== "all" || ui.query.value.trim() !== "" || ui.onlyFavorites.checked;
-    return { query: ui.query.value, sourceId: ui.source.value, category: ui.category.value as DealFilters["category"], onlyNew: ui.onlyNew.checked, includeOther };
+    const activeWatch = activeKeyword ? [activeKeyword] : ui.onlyWatch.checked && keywords.length > 0 ? keywords : [];
+    const includeOther = ui.showAll.checked || ui.category.value !== "all" || ui.query.value.trim() !== "" || ui.onlyFavorites.checked || activeWatch.length > 0;
+    return { query: ui.query.value, sourceId: ui.source.value, category: ui.category.value as DealFilters["category"], onlyNew: ui.onlyNew.checked, includeOther, watchKeywords: activeWatch };
+  }
+
+  /** 渲染顶部关注关键词栏及每个关键词的实时命中条数（含「其他」分类）。 */
+  function renderWatch(active: ReturnType<typeof activeDeals>): void {
+    const hasKeywords = keywords.length > 0;
+    if (!hasKeywords) {
+      activeKeyword = null;
+      ui.onlyWatch.checked = false;
+    } else if (activeKeyword && !keywords.includes(activeKeyword)) {
+      activeKeyword = null;
+    }
+    ui.onlyWatch.disabled = !hasKeywords;
+    ui.watchToggleLabel.dataset.disabled = String(!hasKeywords);
+    ui.watchClear.hidden = !hasKeywords;
+    ui.watchHint.hidden = hasKeywords;
+
+    const counts = new Map<string, number>();
+    let totalMatchedDeals = 0;
+    for (const deal of active) {
+      const hits = matchedKeywords(deal.title, keywords);
+      if (hits.length > 0) {
+        totalMatchedDeals += 1;
+        for (const hit of hits) counts.set(hit, (counts.get(hit) ?? 0) + 1);
+      }
+    }
+
+    if (!hasKeywords) {
+      ui.watchSummary.textContent = "未设置关键词";
+    } else if (!snapshot) {
+      ui.watchSummary.textContent = `已保存 ${keywords.length} 个`;
+    } else if (activeKeyword) {
+      ui.watchSummary.textContent = `正在筛选「${activeKeyword}」· 命中 ${counts.get(activeKeyword) ?? 0} 条`;
+    } else {
+      ui.watchSummary.textContent = `已保存 ${keywords.length} 个 · 命中 ${totalMatchedDeals} 条`;
+    }
+
+    const chips = keywords.map((keyword) => {
+      const hitCount = counts.get(keyword) ?? 0;
+      const chip = node("div", "snapshot-watch-chip");
+      chip.setAttribute("role", "listitem");
+      chip.dataset.active = String(activeKeyword === keyword);
+      chip.dataset.hasHits = String(hitCount > 0);
+
+      const selectBtn = node("button", "snapshot-watch-chip-main");
+      selectBtn.type = "button";
+      selectBtn.dataset.watchSelect = keyword;
+      selectBtn.setAttribute("aria-pressed", String(activeKeyword === keyword));
+      selectBtn.append(node("span", "", keyword), node("span", "snapshot-watch-chip-count", String(hitCount)));
+
+      const removeBtn = node("button", "snapshot-watch-chip-remove", "×");
+      removeBtn.type = "button";
+      removeBtn.dataset.watchRemove = keyword;
+      removeBtn.setAttribute("aria-label", `删除关注关键词：${keyword}`);
+
+      chip.append(selectBtn, removeBtn);
+      return chip;
+    });
+    ui.watchChips.replaceChildren(...chips);
   }
 
   /** 重新读取后保留仍有效的来源选择，分类使用项目共用枚举。 */
@@ -88,7 +153,9 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
     const card = node("article", "snapshot-item");
     const claimed = personal.claimed.includes(deal.canonicalUrl);
     const favorite = personal.favorites.includes(deal.canonicalUrl);
+    const watchHits = matchedKeywords(deal.title, keywords);
     card.dataset.claimed = String(claimed);
+    card.dataset.watched = String(watchHits.length > 0);
     const title = node("h2", "");
     const link = node("a", "", deal.title);
     link.href = deal.url;
@@ -102,6 +169,7 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
       tag.dataset.kind = kind;
       tags.append(tag);
     };
+    for (const hit of watchHits) addTag(`命中 · ${hit}`, "watch");
     if (deal.isNew) addTag("本轮新增", "new");
     if (deal.expiresLabel) addTag(`${deal.expiresSoon ? "即将截止" : "截止"} ${deal.expiresLabel}`, "expiry");
     if (claimed) addTag("已领", "claimed");
@@ -144,13 +212,15 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
     const focusAction = focused?.dataset.action;
     const focusUrl = focused?.dataset.url;
     if (!snapshot) {
+      renderWatch([]);
       ui.count.textContent = loading ? "正在加载…" : "尚无可展示条目";
       ui.list.replaceChildren(emptyState(loading ? "正在加载线索…" : "快照暂时不可用", "读取公开快照后即可搜索、收藏和标记已领。"));
     } else {
       const active = activeDeals(snapshot, previous, now, status);
+      renderWatch(active);
       const shown = selectDeals(snapshot, previous, filters(), personal, now, ui.onlyFavorites.checked, status);
       ui.count.textContent = `显示 ${shown.length} / ${active.length} 条 · 本轮新增 ${active.filter((item) => item.isNew).length} 条`;
-      ui.list.replaceChildren(...(shown.length ? shown.map(renderItem) : [emptyState("没有符合条件的线索", "可以调整左侧筛选，或稍后重新读取快照。过期与超过七天的条目会自动移除。") ]));
+      ui.list.replaceChildren(...(shown.length ? shown.map(renderItem) : [emptyState("没有符合条件的线索", "可以调整左侧筛选或关注关键词，或稍后重新读取快照。过期与超过七天的条目会自动移除。") ]));
     }
     if (focusAction && focusUrl) {
       [...ui.list.querySelectorAll<HTMLButtonElement>("button[data-action]")].find((button) => button.dataset.action === focusAction && button.dataset.url === focusUrl)?.focus({ preventScroll: true });
@@ -209,8 +279,52 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
     if (pollTimer !== null) clearInterval(pollTimer);
   }
 
+  function persistKeywords(next: string[]): void {
+    keywords = next;
+    storageWarning = saveViewerKeywords(() => window.localStorage, keywords) ? null : "未保存：浏览器存储写入失败。当前关注关键词仅在本页有效，刷新后可能丢失。";
+    render();
+  }
+
   ui.category.replaceChildren(new Option("全部分类", "all"), ...CATEGORIES.map((category) => new Option(category, category)));
   for (const control of [ui.query, ui.source, ui.category, ui.onlyNew, ui.onlyFavorites, ui.showAll]) control.addEventListener("input", render, { signal: listeners.signal });
+  ui.onlyWatch.addEventListener("change", () => {
+    if (ui.onlyWatch.checked) activeKeyword = null;
+    render();
+  }, { signal: listeners.signal });
+  ui.watchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const added = parseKeywordsInput(ui.watchInput.value);
+    if (added.length === 0) return;
+    ui.watchInput.value = "";
+    persistKeywords(mergeKeywords(keywords, added));
+  }, { signal: listeners.signal });
+  ui.watchClear.addEventListener("click", () => {
+    activeKeyword = null;
+    ui.onlyWatch.checked = false;
+    persistKeywords([]);
+  }, { signal: listeners.signal });
+  ui.watchChips.addEventListener("click", (event) => {
+    const removeBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-watch-remove]") : null;
+    if (removeBtn && ui.watchChips.contains(removeBtn)) {
+      const target = removeBtn.dataset.watchRemove;
+      if (!target) return;
+      if (activeKeyword === target) activeKeyword = null;
+      persistKeywords(keywords.filter((item) => item !== target));
+      return;
+    }
+    const selectBtn = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-watch-select]") : null;
+    if (selectBtn && ui.watchChips.contains(selectBtn)) {
+      const target = selectBtn.dataset.watchSelect;
+      if (!target) return;
+      if (activeKeyword === target) {
+        activeKeyword = null;
+      } else {
+        activeKeyword = target;
+        ui.onlyWatch.checked = false;
+      }
+      render();
+    }
+  }, { signal: listeners.signal });
   ui.reset.addEventListener("click", () => {
     ui.query.value = "";
     ui.source.value = "all";
@@ -218,6 +332,19 @@ export function mountSnapshotViewer(root: HTMLElement): () => void {
     ui.onlyNew.checked = false;
     ui.onlyFavorites.checked = false;
     ui.showAll.checked = false;
+    ui.onlyWatch.checked = false;
+    activeKeyword = null;
+    render();
+  }, { signal: listeners.signal });
+  window.addEventListener("storage", (event) => {
+    if (event.key === null || event.key === STORAGE_KEY) {
+      const reloaded = loadViewerPersonal(() => window.localStorage);
+      personal = reloaded.personal;
+    }
+    if (event.key === null || event.key === KEYWORDS_KEY) {
+      const reloaded = loadViewerKeywords(() => window.localStorage);
+      keywords = reloaded.keywords;
+    }
     render();
   }, { signal: listeners.signal });
   ui.retry.addEventListener("click", () => { void refresh(); }, { signal: listeners.signal });

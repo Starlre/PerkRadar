@@ -20,7 +20,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { AuthExpiredError, readBoard, expireBoard } from "@/lib/board-client";
-import { loadPersonal, loadShowAll, STORAGE_KEY, SHOW_ALL_KEY, LEGACY_STORAGE_KEY, LEGACY_SHOW_ALL_KEY, type Personal } from "@/lib/personal-storage";
+import {
+  loadKeywords,
+  loadPersonal,
+  loadShowAll,
+  matchedKeywords,
+  mergeKeywords,
+  parseKeywordsInput,
+  saveKeywords,
+  KEYWORDS_KEY,
+  STORAGE_KEY,
+  SHOW_ALL_KEY,
+  LEGACY_STORAGE_KEY,
+  LEGACY_SHOW_ALL_KEY,
+  type Personal,
+} from "@/lib/personal-storage";
 import { filterDeals, type DealSort } from "@/lib/filter-deals";
 import { normalizeBoardState } from "@/lib/board-view";
 import { CATEGORIES, type BoardState, type Category, type DealDTO, type SourceStatus } from "@/lib/types";
@@ -72,6 +86,10 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
   const [displayLimit, setDisplayLimit] = useState(100);
   const [sort, setSort] = useState<DealSort>("newest");
   const [personal, setPersonal] = useState<Personal>(emptyPersonal);
+  const [keywords, setKeywords] = useState<string[]>([]);
+  const [keywordInput, setKeywordInput] = useState("");
+  const [onlyWatch, setOnlyWatch] = useState(false);
+  const [activeKeyword, setActiveKeyword] = useState<string | null>(null);
   const [personalReady, setPersonalReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -90,13 +108,17 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
     try {
       setShowAllLeads(loadShowAll(localStorage));
       setPersonal(loadPersonal(localStorage));
+      setKeywords(loadKeywords(localStorage));
     } catch { setStorageError("浏览器存储不可用，本次操作仅保留在当前页面。"); }
     setPersonalReady(true);
     // 另一个标签页改动本机状态后，重新读取，避免旧内存覆盖新值。
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== STORAGE_KEY && event.key !== SHOW_ALL_KEY && event.key !== LEGACY_STORAGE_KEY && event.key !== LEGACY_SHOW_ALL_KEY) return;
+      if (event.key !== null && event.key !== STORAGE_KEY && event.key !== SHOW_ALL_KEY && event.key !== KEYWORDS_KEY && event.key !== LEGACY_STORAGE_KEY && event.key !== LEGACY_SHOW_ALL_KEY) return;
       if (event.key === null || (event.key === SHOW_ALL_KEY || event.key === LEGACY_SHOW_ALL_KEY)) setShowAllLeads(loadShowAll(localStorage));
-      if (event.key !== SHOW_ALL_KEY) {
+      if (event.key === null || event.key === KEYWORDS_KEY) {
+        try { setKeywords((previous) => loadKeywords(localStorage, previous)); } catch { /* retain memory */ }
+      }
+      if (event.key !== SHOW_ALL_KEY && event.key !== KEYWORDS_KEY) {
         try { setPersonal((previous) => loadPersonal(localStorage, previous)); } catch { /* retain memory */ }
         setPersonalReady(true);
       }
@@ -194,20 +216,45 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
     window.location.assign("/login");
   }
 
+  function persistKeywords(next: string[]) {
+    setKeywords(next);
+    if (next.length === 0) {
+      setOnlyWatch(false);
+      setActiveKeyword(null);
+    } else if (activeKeyword && !next.includes(activeKeyword)) {
+      setActiveKeyword(null);
+    }
+    if (saveKeywords(localStorage, next)) {
+      setStorageError(null);
+    } else {
+      setStorageError("关注关键词没能写入这台浏览器（可能是隐私模式或存储已满），本次改动只在当前页面有效。");
+    }
+  }
+
+  function addKeywords() {
+    const added = parseKeywordsInput(keywordInput);
+    if (added.length === 0) return;
+    setKeywordInput("");
+    persistKeywords(mergeKeywords(keywords, added));
+  }
+
   function resetFilters() {
     setSourceId("all");
     setCategory("all");
     setQuery("");
     setOnlyNew(false);
+    setOnlyWatch(false);
+    setActiveKeyword(null);
     saveShowAll(true);
     setSort("newest");
   }
 
   const claimedSet = new Set(personal.claimed);
   const favoriteSet = new Set(personal.favorites);
-  // 「其他」只在默认的「全部」视图隐藏；显式选分类或收藏时仍按用户选择展示。
-  const hideOther = !showAllLeads && category === "all" && !query.trim();
-  const filters = { query, sourceId, category, onlyNew, sort, includeOther: !hideOther };
+  const activeWatch = activeKeyword && keywords.includes(activeKeyword) ? [activeKeyword] : onlyWatch && keywords.length > 0 ? keywords : [];
+  // 「其他」只在默认的「全部」视图隐藏；显式选分类、收藏或关注词筛选时仍按用户选择展示。
+  const hideOther = !showAllLeads && category === "all" && !query.trim() && activeWatch.length === 0;
+  const filters = { query, sourceId, category, onlyNew, sort, includeOther: !hideOther, watchKeywords: activeWatch };
   const matching =
     category === "favorites" && !personalReady
       ? []
@@ -219,7 +266,19 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
   const hiddenOtherCount = hideOther ? matching.filter((item) => item.category === "其他").length : 0;
   const waitingForFirst = !board.lastUpdatedAt && (board.refreshInProgress || refreshing);
   const busy = refreshing || board.refreshInProgress;
-  const activeFilters = [sourceId !== "all", category !== "all", query.trim().length > 0, onlyNew, sort !== "newest"].filter(Boolean).length;
+  const activeFilters = [sourceId !== "all", category !== "all", query.trim().length > 0, onlyNew, activeWatch.length > 0, sort !== "newest"].filter(Boolean).length;
+
+  const watchCounts = new Map<string, number>();
+  let totalWatchHits = 0;
+  if (keywords.length > 0) {
+    for (const deal of board.deals) {
+      const hits = matchedKeywords(deal.title, keywords);
+      if (hits.length > 0) {
+        totalWatchHits += 1;
+        for (const hit of hits) watchCounts.set(hit, (watchCounts.get(hit) ?? 0) + 1);
+      }
+    }
+  }
 
   const statusItems = [
     { label: "更新", value: board.lastUpdatedLabel ? `${board.lastUpdatedLabel} 北京时间` : "尚未更新", testId: "status-update" },
@@ -338,6 +397,95 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
           </aside>
 
           <main className="demo-content" data-testid="content">
+            <section className="board-watch" aria-label="关注关键词" data-testid="watch-bar">
+              <div className="board-watch-head">
+                <div className="board-watch-title">
+                  <h2>关注关键词</h2>
+                  <span className="board-watch-summary">
+                    {keywords.length === 0
+                      ? "未设置关键词"
+                      : activeKeyword
+                        ? `正在筛选「${activeKeyword}」· 命中 ${watchCounts.get(activeKeyword) ?? 0} 条`
+                        : `已保存 ${keywords.length} 个 · 命中 ${totalWatchHits} 条`}
+                  </span>
+                </div>
+                <div className="board-watch-controls">
+                  <label className="demo-new-toggle demo-results-toggle board-watch-toggle" data-disabled={keywords.length === 0 ? "true" : "false"}>
+                    <input
+                      type="checkbox"
+                      data-testid="only-watch"
+                      disabled={keywords.length === 0}
+                      checked={onlyWatch}
+                      onChange={(event) => {
+                        setOnlyWatch(event.target.checked);
+                        if (event.target.checked) setActiveKeyword(null);
+                      }}
+                    />
+                    <span className="demo-switch" aria-hidden="true" />只看关注词
+                  </label>
+                  {keywords.length > 0 ? (
+                    <Button variant="ghost" size="sm" className="demo-reset" onClick={() => persistKeywords([])}>清空</Button>
+                  ) : null}
+                </div>
+              </div>
+              <form
+                className="board-watch-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  addKeywords();
+                }}
+              >
+                <Input
+                  type="text"
+                  data-testid="watch-input"
+                  value={keywordInput}
+                  onChange={(event) => setKeywordInput(event.target.value)}
+                  maxLength={200}
+                  placeholder="输入关注关键词（支持逗号分隔多个，如 Gemini, VPS），回车添加…"
+                  aria-label="添加关注关键词"
+                />
+                <Button type="submit" data-testid="watch-add">添加</Button>
+              </form>
+              {keywords.length > 0 ? (
+                <div className="board-watch-chips" role="list" aria-label="已保存的关注关键词">
+                  {keywords.map((keyword) => {
+                    const hitCount = watchCounts.get(keyword) ?? 0;
+                    const active = activeKeyword === keyword;
+                    return (
+                      <div key={keyword} className="board-watch-chip" role="listitem" data-active={active ? "true" : "false"} data-has-hits={hitCount > 0 ? "true" : "false"}>
+                        <button
+                          type="button"
+                          className="board-watch-chip-main"
+                          aria-pressed={active}
+                          onClick={() => {
+                            if (active) {
+                              setActiveKeyword(null);
+                            } else {
+                              setActiveKeyword(keyword);
+                              setOnlyWatch(false);
+                            }
+                          }}
+                        >
+                          <span>{keyword}</span>
+                          <span className="board-watch-chip-count">{hitCount}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="board-watch-chip-remove"
+                          aria-label={`删除关注关键词：${keyword}`}
+                          onClick={() => persistKeywords(keywords.filter((item) => item !== keyword))}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="board-watch-hint">添加后自动高亮匹配线索（含「其他」分类），点击关键词可单独筛选，保存在当前浏览器。</p>
+              )}
+            </section>
+
             <div className="demo-results-heading" data-testid="results-heading">
               <h1>信息列表</h1>
               <span className="board-results-count" role="status" data-testid="visible-count">{visible.length} 条线索</span>
@@ -365,6 +513,7 @@ export function DealBoard({ initial, authEnabled = false }: { initial: BoardStat
                   deal={deal}
                   claimed={personalReady && claimedSet.has(deal.canonicalUrl)}
                   favorite={personalReady && favoriteSet.has(deal.canonicalUrl)}
+                  watchHits={matchedKeywords(deal.title, keywords)}
                   onClaim={() => toggle("claimed", deal.canonicalUrl)}
                   onFavorite={() => toggle("favorites", deal.canonicalUrl)}
                 />
@@ -406,9 +555,9 @@ function Pill({ pressed, onClick, children, testId }: { pressed: boolean; onClic
   );
 }
 
-function DealCard({ deal, claimed, favorite, onClaim, onFavorite }: { deal: DealDTO; claimed: boolean; favorite: boolean; onClaim: () => void; onFavorite: () => void }) {
+function DealCard({ deal, claimed, favorite, watchHits, onClaim, onFavorite }: { deal: DealDTO; claimed: boolean; favorite: boolean; watchHits: string[]; onClaim: () => void; onFavorite: () => void }) {
   return (
-    <article className="demo-deal" data-claimed={claimed ? "true" : "false"} data-new={deal.isNew ? "true" : "false"} data-testid="deal-card" aria-label={deal.title}>
+    <article className="demo-deal" data-claimed={claimed ? "true" : "false"} data-new={deal.isNew ? "true" : "false"} data-watched={watchHits.length > 0 ? "true" : "false"} data-testid="deal-card" aria-label={deal.title}>
       <div className="deal-heading">
         <h2 data-testid="deal-title">{deal.title}</h2>
         <Button variant="ghost" className="demo-favorite" size="icon" data-testid="favorite" aria-label={`${favorite ? "取消收藏" : "收藏"}：${deal.title}`} aria-pressed={favorite} onClick={onFavorite}>
@@ -432,6 +581,7 @@ function DealCard({ deal, claimed, favorite, onClaim, onFavorite }: { deal: Deal
       </details>
 
       <div className="deal-tags">
+        {watchHits.map((hit) => <span key={hit} className="deal-watch-tag" data-testid="deal-watch">命中 · {hit}</span>)}
         {deal.isNew ? <span className="deal-fresh" data-testid="deal-new">本轮新增</span> : null}
         <Badge variant="secondary" data-testid="deal-category">{deal.category}</Badge>
         <Badge variant="outline" data-testid="deal-source">{deal.sourceName}</Badge>

@@ -1,7 +1,7 @@
 import { safeDisplayText, safeHttpUrl } from "../src/lib/board-view.js";
 import { BOARD_MAX_ITEMS, RETENTION_MS, TITLE_MAX } from "../src/lib/config.js";
 import { filterDeals, type DealFilters } from "../src/lib/filter-deals.js";
-import { loadPersonal, STORAGE_KEY, type Personal } from "../src/lib/personal-storage.js";
+import { KEYWORDS_KEY, loadKeywords, loadPersonal, matchedKeywords, mergeKeywords, parseKeywordsInput, saveKeywords, STORAGE_KEY, type Personal } from "../src/lib/personal-storage.js";
 import { isExpiringSoon, isStale, referenceTime } from "../src/lib/retention.js";
 import { SOURCE_DEFS } from "../src/lib/source-defs.js";
 import { CATEGORIES, type BoardState, type DealDTO, type FailureDTO } from "../src/lib/types.js";
@@ -209,6 +209,42 @@ export function saveViewerPersonal(getStorage: () => StorageLike, personal: Pers
     return true;
   } catch { return false; }
 }
+
+/** 关注关键词保存在当前浏览器，读取异常时安全降级为空列表。 */
+export function loadViewerKeywords(getStorage: () => StorageLike): { keywords: string[]; warning: string | null } {
+  const warning = "浏览器存储不可用或关注关键词无法读取；关键词仅在当前页面有效。";
+  try {
+    const storage = getStorage();
+    let readFailed = false;
+    const keywords = loadKeywords({
+      getItem: (key) => {
+        let raw: string | null;
+        try { raw = storage.getItem(key); } catch (error) { readFailed = true; throw error; }
+        if (raw !== null) {
+          try {
+            const value: unknown = JSON.parse(raw);
+            if (!Array.isArray(value)) readFailed = true;
+          } catch { readFailed = true; }
+        }
+        return raw;
+      },
+      setItem: (key, value) => {
+        try { storage.setItem(key, value); } catch (error) { readFailed = true; throw error; }
+      },
+    });
+    return { keywords, warning: readFailed ? warning : null };
+  } catch {
+    return { keywords: [], warning };
+  }
+}
+
+export function saveViewerKeywords(getStorage: () => StorageLike, keywords: string[]): boolean {
+  try {
+    return saveKeywords(getStorage(), keywords);
+  } catch { return false; }
+}
+
+export { KEYWORDS_KEY, matchedKeywords, mergeKeywords, parseKeywordsInput };
 
 /** 到期、七天留存和新鲜度边界按实际时刻刷新；最长三十秒再复核一次。 */
 export function nextBoundaryDelay(snapshot: ViewerSnapshot | null, now: number): number {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { STORAGE_KEY } from "../src/lib/personal-storage";
-import { activeDeals, loadSnapshotBundle, loadViewerPersonal, nextBoundaryDelay, parseSnapshot, parseSnapshotStatus, saveViewerPersonal, selectDeals } from "../snapshot-viewer/model";
+import { KEYWORDS_KEY, STORAGE_KEY } from "../src/lib/personal-storage";
+import { activeDeals, loadSnapshotBundle, loadViewerKeywords, loadViewerPersonal, matchedKeywords, mergeKeywords, nextBoundaryDelay, parseKeywordsInput, parseSnapshot, parseSnapshotStatus, saveViewerKeywords, saveViewerPersonal, selectDeals } from "../snapshot-viewer/model";
 
 const NOW = Date.parse("2026-11-11T08:00:00Z");
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -153,5 +153,22 @@ describe("snapshot viewer", () => {
       return true;
     });
     await assert.rejects(loadSnapshotBundle(async () => Response.json({})), /不是有效的公开快照/);
+  });
+
+  it("关注关键词支持批量解析、去重、本地容错读写和标题高亮匹配", () => {
+    assert.deepEqual(parseKeywordsInput("Gemini, claude，gemini、VPS；  \n 域名 "), ["Gemini", "claude", "VPS", "域名"]);
+    assert.deepEqual(mergeKeywords(["Gemini"], ["gemini", "Claude"]), ["Gemini", "Claude"]);
+    assert.deepEqual(matchedKeywords("GitHub Pro 与 gemini 会员", ["github", "Claude", "GEMINI"]), ["github", "GEMINI"]);
+    const denied = () => { throw new Error("SecurityError"); };
+    assert.deepEqual(loadViewerKeywords(denied).keywords, []);
+    assert.ok(loadViewerKeywords(denied).warning);
+    let savedKey = "", savedValue = "";
+    assert.equal(saveViewerKeywords(() => ({ getItem: () => null, setItem: (key, value) => { savedKey = key; savedValue = value; } }), ["Gemini", "VPS"]), true);
+    assert.equal(savedKey, KEYWORDS_KEY);
+    assert.deepEqual(JSON.parse(savedValue), ["Gemini", "VPS"]);
+    assert.deepEqual(loadViewerKeywords(() => ({ getItem: () => savedValue, setItem: () => {} })).keywords, ["Gemini", "VPS"]);
+    const snapshot = parsed(snapshotInput({ items: [itemInput(), itemInput({ url: "https://linux.do/t/topic/9", title: "Gemini 订阅讨论", category: "其他" })] }));
+    const watched = selectDeals(snapshot, null, { ...filters, includeOther: true, watchKeywords: ["gemini"] }, personal, NOW);
+    assert.deepEqual(watched.map((item) => item.title), ["Gemini 订阅讨论"]);
   });
 });

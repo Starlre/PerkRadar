@@ -10,6 +10,8 @@ export type DealFilters = {
   sort?: DealSort;
   /** 默认 true；只有明确传 false 才隐藏「其他」，避免影响既有调用。 */
   includeOther?: boolean;
+  /** 关注关键词筛选：非空时只保留标题字面包含至少一个关键词的条目。 */
+  watchKeywords?: string[];
 };
 
 type Loose = Record<string, unknown>;
@@ -42,6 +44,12 @@ export function filterDeals(
   const sort = looseFilters.sort === "expiring" ? "expiring" : undefined;
   // 省略字段时保持旧行为；正式页只在「全部」视图把「其他」排除。
   const includeOther = looseFilters.includeOther !== false;
+  const watchKeywords = Array.isArray(looseFilters.watchKeywords)
+    ? looseFilters.watchKeywords
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean)
+    : [];
   const claimed = stringSet(loosePersonal.claimed);
   const favorites = stringSet(loosePersonal.favorites);
   const list = Array.isArray(deals) ? deals : [];
@@ -51,6 +59,7 @@ export function filterDeals(
     const title = text(deal.title).toLowerCase();
     // 搜索是字面包含，不把输入当正则；正则里的 .* 等字符只当普通文本。
     if (query && !title.includes(query)) return false;
+    if (watchKeywords.length > 0 && !watchKeywords.some((keyword) => title.includes(keyword))) return false;
     if (sourceId !== "all" && sourceId !== text(deal.sourceId)) return false;
     if (onlyNew && deal.isNew !== true) return false;
     const canonicalUrl = text(deal.canonicalUrl);

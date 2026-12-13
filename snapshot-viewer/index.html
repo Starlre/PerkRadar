@@ -33,6 +33,24 @@
           <p id="storage-warning" class="snapshot-warning" role="status" hidden></p>
           <details id="failure-details" hidden><summary id="failure-summary">来源失败详情</summary><ul id="failures"></ul></details>
         </section>
+        <section class="snapshot-watch" aria-label="关注关键词">
+          <div class="snapshot-watch-heading">
+            <div class="snapshot-watch-title">
+              <h2>关注关键词</h2>
+              <span id="watch-summary" class="snapshot-watch-summary" aria-live="polite">未设置关键词</span>
+            </div>
+            <div class="snapshot-watch-controls">
+              <label id="watch-toggle-label" class="snapshot-new-toggle snapshot-watch-toggle"><input id="onlyWatch" type="checkbox"><span class="snapshot-switch" aria-hidden="true"></span>只看关注词</label>
+              <button id="watch-clear" class="snapshot-text-button" type="button" hidden>清空</button>
+            </div>
+          </div>
+          <form id="watch-form" class="snapshot-watch-form">
+            <input id="watch-input" type="text" placeholder="输入关注关键词（支持逗号分隔多个，如 Gemini, VPS），回车添加…" autocomplete="off" maxlength="200" aria-label="添加关注关键词">
+            <button id="watch-add" class="snapshot-button" type="submit">添加</button>
+          </form>
+          <div id="watch-chips" class="snapshot-watch-chips" role="list" aria-label="已保存的关注关键词"></div>
+          <p id="watch-hint" class="snapshot-watch-hint">添加后自动高亮匹配线索（含「其他」分类），点击关键词可单独筛选，保存在当前浏览器。</p>
+        </section>
         <div class="snapshot-results-heading">
           <span id="count" aria-live="polite">正在加载…</span>
           <label class="snapshot-new-toggle"><input id="onlyNew" type="checkbox"><span class="snapshot-switch" aria-hidden="true"></span>只看本轮新增</label>

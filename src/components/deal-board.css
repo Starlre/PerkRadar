@@ -282,3 +282,31 @@
 @media (prefers-reduced-motion: reduce) {
   .board-refresh { transition: none !important; }
 }
+.board-watch { margin: 0 0 18px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.board-watch-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.board-watch-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.board-watch-title h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.board-watch-summary { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.board-watch-controls { display: flex; align-items: center; gap: 8px; }
+.board-watch-toggle { min-height: 36px; font-size: 12px; }
+.board-watch-toggle input { top: 5px; }
+.board-watch-toggle[data-disabled="true"] { opacity: .52; cursor: not-allowed; }
+.board-watch-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 12px; }
+.board-watch-form input { min-width: 0; height: 42px; border-radius: 12px; padding-inline: 12px; background: var(--card); }
+.perk-board .board-watch-form > button { min-height: 42px; height: 42px; }
+.board-watch-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.board-watch-chip { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 999px; background: var(--muted); overflow: hidden; }
+.board-watch-chip[data-has-hits="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-soft); }
+.board-watch-chip[data-active="true"] { border-color: var(--primary); background: var(--primary); }
+.board-watch-chip-main { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border: 0; background: transparent; color: var(--foreground); font-size: 12px; }
+.board-watch-chip[data-has-hits="true"] .board-watch-chip-main { color: var(--primary); font-weight: 500; }
+.board-watch-chip[data-active="true"] .board-watch-chip-main { color: var(--primary-foreground); font-weight: 600; }
+.board-watch-chip-count { padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--foreground) 8%, transparent); font-size: 11px; font-variant-numeric: tabular-nums; }
+.board-watch-chip[data-active="true"] .board-watch-chip-count { background: color-mix(in srgb, var(--primary-foreground) 22%, transparent); }
+.board-watch-chip-remove { display: inline-flex; align-items: center; justify-content: center; width: 28px; padding: 0 6px 0 2px; border: 0; background: transparent; color: var(--muted-foreground); font-size: 14px; line-height: 1; }
+.board-watch-chip-remove:hover { color: var(--foreground); }
+.board-watch-chip[data-active="true"] .board-watch-chip-remove { color: color-mix(in srgb, var(--primary-foreground) 80%, transparent); }
+.board-watch-chip[data-active="true"] .board-watch-chip-remove:hover { color: var(--primary-foreground); }
+.board-watch-hint { margin: 10px 0 0; color: var(--muted-foreground); font-size: 12px; }
+.demo-deal[data-watched="true"] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.deal-watch-tag { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--primary); font-size: 11px; font-weight: 600; }

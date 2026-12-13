@@ -134,4 +134,24 @@ describe("visible deals", () => {
       ["https://example.com/other", "https://example.com/c", "https://example.com/a", "https://example.com/b"],
     );
   });
+
+  it("filters deals by watchKeywords using case-insensitive literal substring match", () => {
+    const personal = { claimed: [], favorites: [] };
+    assert.deepEqual(
+      filterDeals(
+        deals,
+        { query: "", sourceId: "all", category: "all", onlyNew: false, watchKeywords: ["会员", "游戏"] },
+        personal,
+      ).map((item) => item.canonicalUrl),
+      ["https://example.com/a", "https://example.com/b"],
+    );
+    assert.deepEqual(
+      filterDeals(
+        deals,
+        { query: "", sourceId: "all", category: "all", onlyNew: false, watchKeywords: [".*"] },
+        personal,
+      ),
+      [],
+    );
+  });
 });
